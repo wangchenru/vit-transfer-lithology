@@ -33,7 +33,7 @@ def get_args():
     parser.add_argument("--lambda_adv_max", type=float, default=0.1)
     parser.add_argument("--adv_ramp_epochs", type=int, default=15)
     parser.add_argument("--batch", type=int, default=16)
-    parser.add_argument("--epochs", type=int, default=60)
+    parser.add_argument("--epochs", type=int, default=150)  # <--- 已修改为 150
     parser.add_argument("--stride", type=int, default=8)
     parser.add_argument("--patch_size", type=int, default=96)
     parser.add_argument("--lr", type=float, default=1e-4)
