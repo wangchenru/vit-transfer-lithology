@@ -19,7 +19,7 @@ def get_args():
     p.add_argument("--model_out", required=True)
     p.add_argument("--target_label_ratio", type=float, default=0.1)
     p.add_argument("--batch", type=int, default=16)
-    p.add_argument("--epochs", type=int, default=60)
+    p.add_argument("--epochs", type=int, default=150)  # <--- 已修改为 150
     p.add_argument("--stride", type=int, default=8)
     p.add_argument("--patch_size", type=int, default=96)
     p.add_argument("--lr", type=float, default=1e-4)
