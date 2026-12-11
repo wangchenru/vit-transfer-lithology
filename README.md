@@ -20,14 +20,14 @@ pip install -r requirements.txt
 ## 🚀 Usage
 
 ### 1. Train Baseline Model
-python train_unified_baseline.py --target_image "path/to/image.tif" --target_label "path/to/label.tif" --model_out "baseline_best.pth" --target_label_ratio 0.1 --epochs 60
+python train_unified_baseline.py --target_image "path/to/image.tif" --target_label "path/to/label.tif" --model_out "baseline_best.pth" --target_label_ratio 0.1 --epochs 150
 
 ### 2. Train Fine-tuning Model
-python train_unified_finetune.py --mode pretrain --image "path/to/source.tif" --label "path/to/source_label.tif" --model_out "pretrained.pth" --epochs 40
-python train_unified_finetune.py --mode finetune --image "path/to/target.tif" --label "path/to/target_label.tif" --pretrained_weights "pretrained.pth" --model_out "finetune_best.pth" --epochs 60
+python train_unified_finetune.py --mode pretrain --image "path/to/source.tif" --label "path/to/source_label.tif" --model_out "pretrained.pth" --epochs 150
+python train_unified_finetune.py --mode finetune --image "path/to/target.tif" --label "path/to/target_label.tif" --pretrained_weights "pretrained.pth" --model_out "finetune_best.pth" --epochs 150
 
 ### 3. Train DANN Model
-python dann_unified_backbone.py --source_image "path/to/source.tif" --source_label "path/to/source_label.tif" --target_image "path/to/target.tif" --target_label "path/to/target_label.tif" --model_out "dann_best.pth" --epochs 60
+python dann_unified_backbone.py --source_image "path/to/source.tif" --source_label "path/to/source_label.tif" --target_image "path/to/target.tif" --target_label "path/to/target_label.tif" --model_out "dann_best.pth" --epochs 150
 
 ### 4. Evaluation and Prediction
 python eval_predict_model.py --model "dann_best.pth" --image "path/to/target.tif" --label "path/to/target_label.tif" --arch simplevitseg --eval_mode full --save_tif "prediction_smoothed.tif"
