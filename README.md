@@ -1,45 +1,146 @@
-# Vision Transformer Transfer Learning for Lithological Mapping
+# ViT-Lithology: A Vision Transformer-Based Transfer Learning Framework for Remote Sensing Lithological Mapping
 
-This repository contains the official PyTorch implementation, evaluation scripts, and environment configurations for the paper:
-"A Transfer Learning-Based Vision Transformer Framework for Remote Sensing Lithological Mapping"
+This repository contains the Python implementation for cross-regional remote sensing lithological mapping using a lightweight Vision Transformer (ViT) backbone. Three modelling strategies are included:
 
-## 📖 Overview
-This study proposes a Vision Transformer (ViT)-based transfer-learning framework. We investigate two strategies: Pre-training + Fine-tuning, and DANN.
+1. **ViT baseline**: trains a ViT segmentation model using limited labelled samples from the target region.
+2. **Pre-training and fine-tuning**: pre-trains on the source region and fine-tunes on limited labelled target samples.
+3. **Domain-adversarial neural network (DANN)**: combines source supervision, limited target supervision, and adversarial domain adaptation.
 
-## 📁 Code Structure
-* `train_unified_baseline.py`: Baseline model training.
-* `train_unified_finetune.py`: Fine-tuning model training.
-* `dann_unified_backbone.py`: DANN model training.
-* `eval_predict_model.py`: Evaluation and prediction.
-* `plot_dann_curves_150.py`: Plotting curves.
+The Baoertu district is used as the source region and the Hongshan district as the target region, both in Xinjiang, China.
 
-## ⚙️ Environment Setup
-To install dependencies, run:
+## Repository Structure
+
+```text
+ViT-Lithology/
+├── data/
+│   ├── Baoertu_image.tif
+│   ├── Baoertu_class.tif
+│   ├── Hongshan_image.tif
+│   └── Hongshan_class.tif
+├── outputs/
+├── train_unified_baseline.py
+├── train_unified_finetune.py
+├── dann_unified_backbone.py
+├── eval_predict_model.py
+├── requirements.txt
+└── README.md
+```
+
+## Scripts
+
+- `train_unified_baseline.py`: trains the target-region baseline model.
+- `train_unified_finetune.py`: performs source-region pre-training (`--mode pretrain`) or target-region fine-tuning (`--mode finetune`).
+- `dann_unified_backbone.py`: trains the unified-backbone DANN model.
+- `eval_predict_model.py`: evaluates a trained model and saves metrics and prediction GeoTIFF.
+
+## Data Format
+
+Place the four raster files in `./data/`:
+
+- `Baoertu_image.tif`: source-region ASTER 14-band image.
+- `Baoertu_class.tif`: source-region single-band label raster, classes 1–8.
+- `Hongshan_image.tif`: target-region ASTER 14-band image.
+- `Hongshan_class.tif`: target-region single-band label raster, classes 1–5.
+
+Label value `0` is treated as background/ignore (`ignore_index = 255`). Image and label rasters must share the same spatial extent, dimensions, and georeferencing.
+
+## Environment
+
+```bash
 pip install -r requirements.txt
+```
 
-## 🚀 Usage
+Recommended dependencies:
 
-### 1. Train Baseline Model
-python train_unified_baseline.py --target_image "path/to/image.tif" --target_label "path/to/label.tif" --model_out "baseline_best.pth" --target_label_ratio 0.1 --epochs 150
+```text
+torch>=1.10.0
+timm>=0.6.0
+rasterio>=1.2.0
+numpy>=1.20.0
+scipy>=1.7.0
+tqdm>=4.62.0
+pandas>=1.3.0
+matplotlib>=3.4.0
+```
 
-### 2. Train Fine-tuning Model
-python train_unified_finetune.py --mode pretrain --image "path/to/source.tif" --label "path/to/source_label.tif" --model_out "pretrained.pth" --epochs 150
-python train_unified_finetune.py --mode finetune --image "path/to/target.tif" --label "path/to/target_label.tif" --pretrained_weights "pretrained.pth" --model_out "finetune_best.pth" --epochs 150
+CUDA is used automatically when available.
 
-### 3. Train DANN Model
-python dann_unified_backbone.py --source_image "path/to/source.tif" --source_label "path/to/source_label.tif" --target_image "path/to/target.tif" --target_label "path/to/target_label.tif" --model_out "dann_best.pth" --epochs 150
+## Main Settings
 
-### 4. Evaluation and Prediction
-python eval_predict_model.py --model "dann_best.pth" --image "path/to/target.tif" --label "path/to/target_label.tif" --arch simplevitseg --eval_mode full --save_tif "prediction_smoothed.tif"
+- Input: 14 ASTER bands
+- Patch size: 96 × 96
+- Sliding-window stride: 8
+- ViT patch size: 16 × 16
+- Embedding dimension: 256
+- Transformer depth: 6
+- Attention heads: 8
+- Target labelled-patch ratio: 10%
+- DANN: batch size 4, epochs 150, lr 1e-4
+- Adversarial weight: linear from 0 to 0.1 over 15 epochs starting at epoch 10
 
-### 5. Plot Training Curves
-python plot_dann_curves_150.py
+## Usage
 
-## 📊 Dataset
-The study utilizes ASTER L1T multispectral imagery (14 bands) covering the Baoertu and Hongshan regions in Xinjiang, China.
+Run commands from the repository root.
 
-## 📝 Citation
-If you find this code or our research useful, please consider citing our paper.
+### 1. Train Baseline
 
-## 📧 Contact
-For any inquiries, please contact: ziyewang@cug.edu.cn
+```bash
+python train_unified_baseline.py
+```
+
+Default output: `./outputs/baseline_best.pth`
+
+### 2. Pre-training
+
+```bash
+python train_unified_finetune.py --mode pretrain
+```
+
+Default output: `./outputs/source_pretrained.pth`
+
+### 3. Fine-tuning
+
+```bash
+python train_unified_finetune.py --mode finetune
+```
+
+Default output: `./outputs/finetune_best.pth`
+
+The fine-tuning stage loads `./outputs/source_pretrained.pth`, ignores the mismatched 8-class classification head, and freezes the patch embedding layer and first three Transformer blocks.
+
+### 4. Train DANN
+
+```bash
+python dann_unified_backbone.py
+```
+
+Default outputs:
+
+- `./outputs/dann_unified_best.pth`
+- `./outputs/dann_unified_best_history.csv`
+
+### 5. Evaluation and Prediction
+
+```bash
+python eval_predict_model.py
+```
+
+Default outputs:
+
+- Metrics: OA, Kappa, mIoU, Macro-F1
+- Prediction GeoTIFF: `./outputs/Hongshan_dann_prediction.tif`
+
+## Outputs
+
+```text
+outputs/baseline_best.pth
+outputs/source_pretrained.pth
+outputs/finetune_best.pth
+outputs/dann_unified_best.pth
+outputs/dann_unified_best_history.csv
+outputs/Hongshan_dann_prediction.tif
+```
+
+## Contact
+
+Corresponding author: ziyewang@cug.edu.cn
