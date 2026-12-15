@@ -1,7 +1,12 @@
 """
-DANN with unified backbone (ViT-Lithology: 6 layers, 256-dim, 14 bands, 96x96)
-- Z-score normalization (consistent with pre-training/fine-tuning)
-- Faster training: larger batch, num_workers, per-epoch batch limit
+DANN with unified backbone (ViT: 6 layers, 256-dim, 14 bands, 96x96)
+Default input paths:
+    ./data/Baoertu_image.tif
+    ./data/Baoertu_class.tif
+    ./data/Hongshan_image.tif
+    ./data/Hongshan_class.tif
+Default output path:
+    ./outputs/dann_unified_best.pth
 """
 
 import os
@@ -19,21 +24,21 @@ import pandas as pd
 import random
 import gc
 
-# ---------------------------- Arguments ----------------------------
+
 def get_args():
-    parser = argparse.ArgumentParser(description="DANN unified backbone (fixed normalization, faster)")
-    parser.add_argument("--source_image", required=True)
-    parser.add_argument("--source_label", required=True)
-    parser.add_argument("--target_image", required=True)
-    parser.add_argument("--target_label", required=True)
+    parser = argparse.ArgumentParser(description="DANN unified backbone")
+    parser.add_argument("--source_image", default="./data/Baoertu_image.tif")
+    parser.add_argument("--source_label", default="./data/Baoertu_class.tif")
+    parser.add_argument("--target_image", default="./data/Hongshan_image.tif")
+    parser.add_argument("--target_label", default="./data/Hongshan_class.tif")
     parser.add_argument("--pretrained", default=None)
-    parser.add_argument("--model_out", default="dann_unified_best.pth")
+    parser.add_argument("--model_out", default="./outputs/dann_unified_best.pth")
     parser.add_argument("--target_label_ratio", type=float, default=0.1)
     parser.add_argument("--adv_start_epoch", type=int, default=10)
     parser.add_argument("--lambda_adv_max", type=float, default=0.1)
     parser.add_argument("--adv_ramp_epochs", type=int, default=15)
     parser.add_argument("--batch", type=int, default=16)
-    parser.add_argument("--epochs", type=int, default=150)  # <--- 已修改为 150
+    parser.add_argument("--epochs", type=int, default=150)
     parser.add_argument("--stride", type=int, default=8)
     parser.add_argument("--patch_size", type=int, default=96)
     parser.add_argument("--lr", type=float, default=1e-4)
@@ -48,25 +53,26 @@ def get_args():
     parser.add_argument("--embed_dim", type=int, default=256)
     parser.add_argument("--depth", type=int, default=6)
     parser.add_argument("--num_heads", type=int, default=8)
-    parser.add_argument("--max_batches_per_epoch", type=int, default=2000,
-                        help="Max batches per epoch, 0 means no limit")
+    parser.add_argument("--max_batches_per_epoch", type=int, default=2000)
     parser.add_argument("--num_workers", type=int, default=4)
     return parser.parse_args()
 
-# ---------------------------- Gradient Reversal Layer ----------------------------
+
 class GradReverse(torch.autograd.Function):
     @staticmethod
     def forward(ctx, x, alpha):
         ctx.alpha = alpha
         return x.view_as(x)
+
     @staticmethod
     def backward(ctx, grad_output):
         return grad_output.neg() * ctx.alpha, None
 
+
 def grad_reverse(x, alpha):
     return GradReverse.apply(x, alpha)
 
-# ---------------------------- Dynamic Dataset (Z-score Normalization) ----------------------------
+
 class DynamicRSDataset(Dataset):
     def __init__(self, img_path, lbl_path=None, stride=8, patch=96,
                  augment=False, ignore=255, num_c=5, label_ratio=1.0,
@@ -84,14 +90,12 @@ class DynamicRSDataset(Dataset):
             self.w = src.width
             self.h = src.height
             self.bands = src.count
-            # Read the full image to compute Z-score parameters (consistent with fine-tuning)
             full_img = src.read().astype(np.float32)
             self.mean = full_img.mean(axis=(1, 2), keepdims=True)
             self.std = full_img.std(axis=(1, 2), keepdims=True) + 1e-6
             del full_img
 
         self.use_bands = list(range(1, min(in_chans, self.bands) + 1))
-        # Keep only the mean/std for the used bands
         self.mean = self.mean[self.use_bands[0]-1:self.use_bands[-1]]
         self.std = self.std[self.use_bands[0]-1:self.use_bands[-1]]
 
@@ -115,7 +119,7 @@ class DynamicRSDataset(Dataset):
         with rasterio.open(self.img_path) as src:
             win = Window(x, y, self.patch, self.patch)
             img = src.read(self.use_bands, window=win).astype(np.float32)
-            img = (img - self.mean) / self.std   # Z-score normalization
+            img = (img - self.mean) / self.std
 
         if self.has_lbl:
             with rasterio.open(self.lbl_path) as src:
@@ -129,14 +133,16 @@ class DynamicRSDataset(Dataset):
         if self.augment:
             if random.random() > 0.5:
                 img = np.flip(img, axis=2).copy()
-                if self.has_lbl: lbl = np.flip(lbl, axis=1).copy()
+                if self.has_lbl:
+                    lbl = np.flip(lbl, axis=1).copy()
             if random.random() > 0.5:
                 img = np.flip(img, axis=1).copy()
-                if self.has_lbl: lbl = np.flip(lbl, axis=0).copy()
+                if self.has_lbl:
+                    lbl = np.flip(lbl, axis=0).copy()
 
         return torch.from_numpy(img).float(), torch.from_numpy(lbl).long()
 
-# ---------------------------- Segmentation Network ----------------------------
+
 class SimpleViTSeg(nn.Module):
     def __init__(self, num_classes=5, in_chans=14, embed_dim=256, depth=6, img_size=96):
         super().__init__()
@@ -165,7 +171,7 @@ class SimpleViTSeg(nn.Module):
             return logits, feat
         return logits
 
-# ---------------------------- Discriminator (GAP scheme) ----------------------------
+
 class Discriminator(nn.Module):
     def __init__(self, in_channels):
         super().__init__()
@@ -181,12 +187,19 @@ class Discriminator(nn.Module):
         x = self.fc(x)
         return torch.sigmoid(x)
 
-# ---------------------------- Trainer ----------------------------
+
 class SemiDANN:
     def __init__(self, args):
         self.args = args
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         print(f"Device: {self.device}")
+        print(f"Source image: {args.source_image}")
+        print(f"Source label: {args.source_label}")
+        print(f"Target image: {args.target_image}")
+        print(f"Target label: {args.target_label}")
+        print(f"Model output: {args.model_out}")
+
+        os.makedirs(os.path.dirname(args.model_out) or ".", exist_ok=True)
 
         self.source_dataset = DynamicRSDataset(
             args.source_image, args.source_label, stride=args.stride, patch=args.patch_size,
@@ -282,11 +295,9 @@ class SemiDANN:
                 img_t_unlabel, _ = next(loader_t_unlabel)
             img_t_unlabel = img_t_unlabel.to(self.device)
 
-            # Check if source labels are all ignore_index
             if (lbl_s != self.args.ignore_index).sum() == 0:
                 continue
 
-            # ========== Discriminator Training ==========
             self.opt_disc.zero_grad()
             with torch.no_grad():
                 if self.args.feature_level_adv:
@@ -308,7 +319,6 @@ class SemiDANN:
             self.opt_disc.step()
             domain_acc = ((domain_pred_s < 0.5).float().mean() + (domain_pred_t > 0.5).float().mean()).item() / 2
 
-            # ========== Generator (Segmentation) Training ==========
             self.opt_seg.zero_grad()
             out_s = self.seg(img_s)
             out_s = torch.clamp(out_s, min=-10, max=10)
@@ -373,6 +383,7 @@ class SemiDANN:
             mask = (lbl != self.args.ignore_index)
             total_correct += (pred[mask] == lbl[mask]).sum().item()
             total_pixels += mask.sum().item()
+        self.seg.train()
         oa = total_correct / total_pixels if total_pixels > 0 else 0
         return oa
 
@@ -418,6 +429,7 @@ class SemiDANN:
         df = pd.DataFrame(self.history)
         df.to_csv(self.args.model_out.replace('.pth', '_history.csv'), index=False)
         print(f"Training complete, best target domain validation OA: {self.best_val_oa:.4f}")
+
 
 if __name__ == "__main__":
     args = get_args()
