@@ -166,7 +166,7 @@ class SimpleViTSeg(nn.Module):
         Hf, Wf = H // 16, W // 16
         feat = x.permute(0, 2, 1).reshape(B, -1, Hf, Wf)
         logits = self.fc(feat)
-        logits = F.interpolate(logits, size=(H, W), mode='bilinear')
+        logits = F.interpolate(logits, size=(H, W), mode='bilinear', align_corners=False)
         if return_feat:
             return logits, feat
         return logits
@@ -364,8 +364,8 @@ class SemiDANN:
             pbar.set_postfix(Seg=seg_loss.item(), TgtSup=tgt_sup_loss.item(), Adv=adv_loss.item(), DAcc=domain_acc)
 
         valid_batches = max(valid_batches, 1)
-        return (total_seg_loss/valid_batches, total_tgt_sup_loss/valid_batches,
-                total_adv_loss/valid_batches, total_domain_acc/valid_batches)
+        return (total_seg_loss / valid_batches, total_tgt_sup_loss / valid_batches,
+                total_adv_loss / valid_batches, total_domain_acc / valid_batches)
 
     @torch.no_grad()
     def validate(self):
@@ -422,7 +422,7 @@ class SemiDANN:
             torch.cuda.empty_cache()
             gc.collect()
 
-            if epoch > 30 and max(self.history["val_oa"][-15:]) <= self.best_val_oa - 0.01:
+            if epoch > 30 and max(self.history["val_oa"][-30:]) <= self.best_val_oa - 0.01:
                 print(f"Early stopping at epoch {epoch+1}")
                 break
 
