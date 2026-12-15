@@ -1,3 +1,13 @@
+"""
+Unified evaluation and prediction script.
+Default input paths:
+    ./outputs/dann_unified_best.pth
+    ./data/Hongshan_image.tif
+    ./data/Hongshan_class.tif
+Default output path:
+    ./outputs/Hongshan_dann_prediction.tif
+"""
+
 import os
 import argparse
 import numpy as np
@@ -8,16 +18,16 @@ import rasterio
 from rasterio.windows import Window
 from torch.utils.data import Dataset, DataLoader
 import pandas as pd
-from scipy import ndimage  # For smoothing filter
+from scipy import ndimage
 
 
 def get_args():
     parser = argparse.ArgumentParser(description="Unified evaluation for lithology segmentation")
-    parser.add_argument("--model", required=True)
-    parser.add_argument("--image", required=True)
-    parser.add_argument("--label", required=True)
-    parser.add_argument("--arch", required=True, choices=["vitlithology", "simplevitseg"])
-    parser.add_argument("--eval_mode", required=True, choices=["full", "right_half", "right_25pct"])
+    parser.add_argument("--model", default="./outputs/dann_unified_best.pth")
+    parser.add_argument("--image", default="./data/Hongshan_image.tif")
+    parser.add_argument("--label", default="./data/Hongshan_class.tif")
+    parser.add_argument("--arch", default="simplevitseg", choices=["vitlithology", "simplevitseg"])
+    parser.add_argument("--eval_mode", default="full", choices=["full", "right_half", "right_25pct"])
     parser.add_argument("--num_classes", type=int, default=5)
     parser.add_argument("--in_chans", type=int, default=14)
     parser.add_argument("--embed_dim", type=int, default=256)
@@ -28,11 +38,10 @@ def get_args():
     parser.add_argument("--batch", type=int, default=16)
     parser.add_argument("--num_workers", type=int, default=4)
     parser.add_argument("--ignore_index", type=int, default=255)
-    parser.add_argument("--save_tif", default=None, help="optional path to save prediction GeoTIFF")
+    parser.add_argument("--save_tif", default="./outputs/Hongshan_dann_prediction.tif")
     return parser.parse_args()
 
 
-# ---------------- models ----------------
 class ViTLithology(nn.Module):
     def __init__(self, num_classes=5, in_chans=14, embed_dim=256, depth=6, num_heads=8, img_size=96):
         super().__init__()
@@ -95,7 +104,6 @@ def build_model(args):
     raise ValueError(args.arch)
 
 
-# ---------------- dataset ----------------
 class EvalDataset(Dataset):
     def __init__(self, img_path, lbl_path, patch=96, stride=8, eval_mode="full", num_c=5, ignore=255, in_chans=14):
         self.img_path = img_path
@@ -150,10 +158,10 @@ class EvalDataset(Dataset):
         lbl[lbl == 0] = self.ignore
         lbl = lbl - 1
         lbl[(lbl < 0) | (lbl >= self.num_c)] = self.ignore
-        return (torch.from_numpy(img).float(), torch.from_numpy(lbl).long(), torch.tensor([y, x], dtype=torch.long))
+        return (torch.from_numpy(img).float(), torch.from_numpy(lbl).long(),
+                torch.tensor([y, x], dtype=torch.long))
 
 
-# ---------------- metrics ----------------
 def compute_metrics(confusion):
     C = confusion.shape[0]
     total = confusion.sum()
@@ -170,15 +178,19 @@ def compute_metrics(confusion):
         fn = confusion[c, :].sum() - tp
         ious.append(tp / (tp + fp + fn) if (tp + fp + fn) > 0 else 0.0)
         f1s.append(2 * tp / (2 * tp + fp + fn) if (2 * tp + fp + fn) > 0 else 0.0)
-    return {"OA": float(oa), "Kappa": float(kappa), "mIoU": float(np.mean(ious)), "Macro-F1": float(np.mean(f1s))}
+    return {"OA": float(oa), "Kappa": float(kappa),
+            "mIoU": float(np.mean(ious)), "Macro-F1": float(np.mean(f1s))}
 
 
-# ---------------- main ----------------
 @torch.no_grad()
 def main():
     args = get_args()
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"Device: {device} | arch: {args.arch} | eval_mode: {args.eval_mode}")
+    print(f"Model: {args.model}")
+    print(f"Image: {args.image}")
+    print(f"Label: {args.label}")
+    print(f"Save tif: {args.save_tif}")
 
     model = build_model(args).to(device)
     state = torch.load(args.model, map_location=device)
@@ -188,7 +200,8 @@ def main():
     dataset = EvalDataset(args.image, args.label, patch=args.patch_size, stride=args.stride,
                           eval_mode=args.eval_mode, num_c=args.num_classes,
                           ignore=args.ignore_index, in_chans=args.in_chans)
-    loader = DataLoader(dataset, batch_size=args.batch, shuffle=False, num_workers=args.num_workers, pin_memory=True)
+    loader = DataLoader(dataset, batch_size=args.batch, shuffle=False,
+                        num_workers=args.num_workers, pin_memory=True)
 
     confusion = np.zeros((args.num_classes, args.num_classes), dtype=np.int64)
     pred_full = np.zeros((dataset.h, dataset.w), dtype=np.uint8) if args.save_tif else None
@@ -225,8 +238,7 @@ def main():
                 px_end = x_end - x
 
                 if y_end > y_start and x_end > x_start:
-                    pred_full[y_start:y_end, x_start:x_end] = pred[b][py_start:py_end, px_start:px_end].astype(
-                        np.uint8) + 1
+                    pred_full[y_start:y_end, x_start:x_end] = pred[b][py_start:py_end, px_start:px_end].astype(np.uint8) + 1
 
     metrics = compute_metrics(confusion)
     print("=" * 60)
@@ -237,14 +249,15 @@ def main():
     print("=" * 60)
 
     if args.save_tif and pred_full is not None:
-        print("Applying 7x7 strong mode filter for smoothing (this may take a few seconds)...")
+        print("Applying 3x3 mode filter for smoothing...")
 
         def mode_filter(window):
             counts = np.bincount(window.astype(int).ravel())
             return np.argmax(counts)
 
-        # Core modification: set size to 7
-        pred_full_smoothed = ndimage.generic_filter(pred_full, mode_filter, size=7)
+        pred_full_smoothed = ndimage.generic_filter(pred_full, mode_filter, size=3)
+
+        os.makedirs(os.path.dirname(args.save_tif) or ".", exist_ok=True)
 
         with rasterio.open(args.image) as src:
             profile = src.profile.copy()
