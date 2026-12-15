@@ -1,3 +1,12 @@
+"""
+Unified baseline training script (SimpleViTSeg, 14 bands, 96x96).
+Default input paths:
+    ./data/Hongshan_image.tif
+    ./data/Hongshan_class.tif
+Default output path:
+    ./outputs/baseline_best.pth
+"""
+
 import os
 import argparse
 import random
@@ -14,12 +23,12 @@ import tqdm
 
 def get_args():
     p = argparse.ArgumentParser()
-    p.add_argument("--target_image", required=True)
-    p.add_argument("--target_label", required=True)
-    p.add_argument("--model_out", required=True)
+    p.add_argument("--target_image", default="./data/Hongshan_image.tif")
+    p.add_argument("--target_label", default="./data/Hongshan_class.tif")
+    p.add_argument("--model_out", default="./outputs/baseline_best.pth")
     p.add_argument("--target_label_ratio", type=float, default=0.1)
     p.add_argument("--batch", type=int, default=16)
-    p.add_argument("--epochs", type=int, default=150)  # <--- 已修改为 150
+    p.add_argument("--epochs", type=int, default=150)
     p.add_argument("--stride", type=int, default=8)
     p.add_argument("--patch_size", type=int, default=96)
     p.add_argument("--lr", type=float, default=1e-4)
@@ -33,8 +42,8 @@ def get_args():
 
 
 class DynamicRSDataset(Dataset):
-    def __init__(self, img_path, lbl_path, stride=8, patch=96, ignore=255, num_c=5, label_ratio=1.0, in_chans=14,
-                 augment=False):
+    def __init__(self, img_path, lbl_path, stride=8, patch=96, ignore=255,
+                 num_c=5, label_ratio=1.0, in_chans=14, augment=False):
         self.img_path = img_path
         self.lbl_path = lbl_path
         self.stride = stride
@@ -93,7 +102,6 @@ class DynamicRSDataset(Dataset):
         return torch.from_numpy(img).float(), torch.from_numpy(lbl).long()
 
 
-# Use the exact same backbone as DANN for fair comparison
 class SimpleViTSeg(nn.Module):
     def __init__(self, num_classes=5, in_chans=14, embed_dim=256, depth=6, img_size=96):
         super().__init__()
@@ -122,24 +130,33 @@ class SimpleViTSeg(nn.Module):
 def train():
     args = get_args()
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    print(f"Target image: {args.target_image}")
+    print(f"Target label: {args.target_label}")
+    print(f"Model output: {args.model_out}")
 
-    train_ds = DynamicRSDataset(args.target_image, args.target_label, args.stride, args.patch_size, args.ignore_index,
-                                args.num_classes, args.target_label_ratio, args.in_chans, augment=True)
-    train_dl = DataLoader(train_ds, batch_size=args.batch, shuffle=True, num_workers=args.num_workers, drop_last=True)
+    os.makedirs(os.path.dirname(args.model_out) or ".", exist_ok=True)
 
-    model = SimpleViTSeg(num_classes=args.num_classes, in_chans=args.in_chans, embed_dim=args.embed_dim,
-                         depth=args.depth, img_size=args.patch_size).to(device)
+    train_ds = DynamicRSDataset(args.target_image, args.target_label,
+                                args.stride, args.patch_size, args.ignore_index,
+                                args.num_classes, args.target_label_ratio,
+                                args.in_chans, augment=True)
+    train_dl = DataLoader(train_ds, batch_size=args.batch, shuffle=True,
+                          num_workers=args.num_workers, drop_last=True)
+
+    model = SimpleViTSeg(num_classes=args.num_classes, in_chans=args.in_chans,
+                         embed_dim=args.embed_dim, depth=args.depth,
+                         img_size=args.patch_size).to(device)
     opt = optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-4)
     loss_fn = nn.CrossEntropyLoss(ignore_index=args.ignore_index)
 
-    print(f"Start training unified baseline (SimpleViTSeg, patch_size=16)")
+    print("Start training unified baseline (SimpleViTSeg, patch_size=16)")
     for epoch in range(args.epochs):
         model.train()
-        total_loss = 0
         pbar = tqdm.tqdm(train_dl, desc=f"Epoch {epoch + 1}")
         for img, lbl in pbar:
             img, lbl = img.to(device), lbl.to(device)
-            if (lbl != args.ignore_index).sum() == 0: continue
+            if (lbl != args.ignore_index).sum() == 0:
+                continue
 
             opt.zero_grad()
             out = torch.clamp(model(img), -10, 10)
@@ -147,10 +164,8 @@ def train():
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             opt.step()
-            total_loss += loss.item()
             pbar.set_postfix(Loss=loss.item())
 
-        # Save the model every epoch
         torch.save(model.state_dict(), args.model_out)
 
     print(f"Baseline training complete, weights saved to: {args.model_out}")
