@@ -1,12 +1,20 @@
 """
 Unified pre-training / fine-tuning script (SimpleViTSeg, 14 bands, 96x96).
-Default paths for fine-tuning:
-    ./data/Hongshan_image.tif
-    ./data/Hongshan_class.tif
-    ./outputs/source_pretrained.pth
-    ./outputs/finetune_best.pth
-For source-domain pre-training, run with:
-    python train_unified_finetune.py --mode pretrain --image ./data/Baoertu_image.tif --label ./data/Baoertu_class.tif --model_out ./outputs/source_pretrained.pth
+
+Default behavior:
+1) Pre-training:
+   python train_unified_finetune.py --mode pretrain
+   Uses ./data/Baoertu_image.tif and ./data/Baoertu_class.tif,
+   8 classes, 100% labels, lr=1e-3, 150 epochs,
+   saves ./outputs/source_pretrained.pth
+
+2) Fine-tuning:
+   python train_unified_finetune.py --mode finetune
+   Uses ./data/Hongshan_image.tif and ./data/Hongshan_class.tif,
+   5 classes, 10% labels, lr=2e-5, 150 epochs,
+   loads ./outputs/source_pretrained.pth,
+   freezes patch_embed and first 3 Transformer blocks,
+   saves ./outputs/finetune_best.pth
 """
 
 import os
@@ -26,17 +34,17 @@ import tqdm
 def get_args():
     p = argparse.ArgumentParser()
     p.add_argument("--mode", choices=["pretrain", "finetune"], default="finetune")
-    p.add_argument("--image", default="./data/Hongshan_image.tif")
-    p.add_argument("--label", default="./data/Hongshan_class.tif")
+    p.add_argument("--image", default=None)
+    p.add_argument("--label", default=None)
     p.add_argument("--pretrained_weights", default="./outputs/source_pretrained.pth")
-    p.add_argument("--model_out", default="./outputs/finetune_best.pth")
+    p.add_argument("--model_out", default=None)
     p.add_argument("--label_ratio", type=float, default=0.1)
     p.add_argument("--batch", type=int, default=4)
     p.add_argument("--epochs", type=int, default=150)
     p.add_argument("--stride", type=int, default=8)
     p.add_argument("--patch_size", type=int, default=96)
     p.add_argument("--lr", type=float, default=2e-5)
-    p.add_argument("--num_classes", type=int, default=5)
+    p.add_argument("--num_classes", type=int, default=None)
     p.add_argument("--ignore_index", type=int, default=255)
     p.add_argument("--in_chans", type=int, default=14)
     p.add_argument("--embed_dim", type=int, default=256)
@@ -130,30 +138,50 @@ class SimpleViTSeg(nn.Module):
 def train():
     args = get_args()
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+    is_pretrain = (args.mode == "pretrain")
+
+    image_path = args.image if args.image else (
+        "./data/Baoertu_image.tif" if is_pretrain else "./data/Hongshan_image.tif"
+    )
+    label_path = args.label if args.label else (
+        "./data/Baoertu_class.tif" if is_pretrain else "./data/Hongshan_class.tif"
+    )
+    model_out = args.model_out if args.model_out else (
+        "./outputs/source_pretrained.pth" if is_pretrain else "./outputs/finetune_best.pth"
+    )
+    num_classes = args.num_classes if args.num_classes is not None else (8 if is_pretrain else 5)
+    label_ratio = 1.0 if is_pretrain else args.label_ratio
+    actual_lr = 1e-3 if is_pretrain else args.lr
+
     print(f"Mode: {args.mode}")
-    print(f"Image: {args.image}")
-    print(f"Label: {args.label}")
-    print(f"Pretrained weights: {args.pretrained_weights}")
-    print(f"Model output: {args.model_out}")
+    print(f"Image: {image_path}")
+    print(f"Label: {label_path}")
+    print(f"Num classes: {num_classes}")
+    print(f"Label ratio: {label_ratio}")
+    print(f"Learning rate: {actual_lr}")
+    print(f"Batch size: {args.batch}")
+    print(f"Epochs: {args.epochs}")
+    print(f"Model output: {model_out}")
 
-    os.makedirs(os.path.dirname(args.model_out) or ".", exist_ok=True)
+    os.makedirs(os.path.dirname(model_out) or ".", exist_ok=True)
 
-    is_augment = (args.mode == "finetune")
+    is_augment = (not is_pretrain)
     ds = DynamicRSDataset(
-        args.image, args.label, args.stride, args.patch_size,
-        args.ignore_index, args.num_classes, args.label_ratio,
+        image_path, label_path, args.stride, args.patch_size,
+        args.ignore_index, num_classes, label_ratio,
         args.in_chans, augment=is_augment
     )
     dl = DataLoader(ds, batch_size=args.batch, shuffle=True,
                     num_workers=args.num_workers, drop_last=True)
 
     model = SimpleViTSeg(
-        num_classes=args.num_classes, in_chans=args.in_chans,
+        num_classes=num_classes, in_chans=args.in_chans,
         embed_dim=args.embed_dim, depth=args.depth,
         img_size=args.patch_size
     ).to(device)
 
-    if args.mode == "finetune" and args.pretrained_weights:
+    if (not is_pretrain) and args.pretrained_weights:
         if os.path.exists(args.pretrained_weights):
             print(f"Loading pre-trained weights: {args.pretrained_weights}")
             state = torch.load(args.pretrained_weights, map_location=device)
@@ -162,9 +190,9 @@ def train():
                         if k in model_dict and model_dict[k].shape == v.shape}
             model_dict.update(filtered)
             model.load_state_dict(model_dict)
-            print(f"Loaded {len(filtered)}/{len(state)} layers (mismatched head ignored)")
+            print(f"Loaded {len(filtered)}/{len(state)} layers (mismatched classification head ignored)")
         else:
-            print(f"Pretrained weights not found: {args.pretrained_weights}")
+            print(f"WARNING: pretrained weights not found: {args.pretrained_weights}")
 
         for p in model.vit.patch_embed.parameters():
             p.requires_grad = False
@@ -174,12 +202,11 @@ def train():
                     p.requires_grad = False
         print(f"Frozen patch_embed and first {args.freeze_layers} Transformer blocks")
 
-    actual_lr = 1e-3 if args.mode == "pretrain" else args.lr
-    params = filter(lambda p: p.requires_grad, model.parameters())
+    params = [p for p in model.parameters() if p.requires_grad]
     opt = optim.AdamW(params, lr=actual_lr, weight_decay=1e-4)
     loss_fn = nn.CrossEntropyLoss(ignore_index=args.ignore_index)
 
-    print(f"Start [{args.mode.upper()}] training | LR: {actual_lr}")
+    print(f"Start [{args.mode.upper()}] training")
 
     for epoch in range(args.epochs):
         model.train()
@@ -197,8 +224,8 @@ def train():
             pbar.set_postfix(Loss=loss.item())
 
         if (epoch + 1) % 10 == 0 or epoch == args.epochs - 1:
-            torch.save(model.state_dict(), args.model_out)
-            print(f"Model saved to: {args.model_out}")
+            torch.save(model.state_dict(), model_out)
+            print(f"Model saved to: {model_out}")
 
 
 if __name__ == "__main__":
