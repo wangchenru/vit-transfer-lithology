@@ -27,7 +27,7 @@ def get_args():
     p.add_argument("--target_label", default="./data/Hongshan_class.tif")
     p.add_argument("--model_out", default="./outputs/baseline_best.pth")
     p.add_argument("--target_label_ratio", type=float, default=0.1)
-    p.add_argument("--batch", type=int, default=16)
+    p.add_argument("--batch", type=int, default=4)
     p.add_argument("--epochs", type=int, default=150)
     p.add_argument("--stride", type=int, default=8)
     p.add_argument("--patch_size", type=int, default=96)
